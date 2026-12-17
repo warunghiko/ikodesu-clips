@@ -30,7 +30,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Route
 
+from starlette.concurrency import run_in_threadpool
+
 import clipper
+import moments
 
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "base")
@@ -170,6 +173,7 @@ INDEX = """<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Auto Clipper</title>
 <style>%s</style></head><body>
 <h1>Auto Clipper</h1>
+<a class="btn" href="/moments">Mode Top 10 momen viral (tanpa download)</a>
 <form method="post" action="/jobs" enctype="multipart/form-data">
 <label>Upload video</label>
 <input type="file" name="file" accept="video/*,audio/*">
@@ -351,8 +355,106 @@ async def job_zip(request):
     return FileResponse(zpath, filename="klip.zip", media_type="application/zip")
 
 
+MOMENTS_PAGE = """<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Top momen viral</title>
+<style>%s textarea{width:100%%;min-height:110px;padding:12px;font-size:1rem;border-radius:10px;border:1px solid #3a3f4b;background:#1a1d24;color:inherit}
+.rank{display:inline-block;background:#3b82f6;color:#fff;border-radius:6px;padding:2px 8px;font-weight:700;margin-right:6px}
+.tag{color:#93c5fd}.cap{background:#10131a;border-radius:8px;padding:8px;margin:6px 0;white-space:pre-wrap}
+button.small{width:auto;padding:6px 12px;margin:4px 6px 0 0;font-size:.9rem}</style></head><body>
+<h1>Top momen viral</h1>
+<form id="f">
+<label>Link YouTube</label>
+<input type="url" id="url" placeholder="https://youtu.be/...">
+<div class="muted">Kalau YouTube menolak, tempel transkripnya di bawah (format SRT/VTT, atau baris "mm:ss teks").</div>
+<label>Transkrip manual (opsional)</label>
+<textarea id="paste" placeholder="00:12 ternyata rahasianya adalah..."></textarea>
+<div class="row">
+<div><label>Jumlah momen</label><input type="number" id="n" value="10" min="3" max="15"></div>
+<div><label>Bahasa video</label><select id="lang"><option value="id">Indonesia</option><option value="en">English</option></select></div>
+</div>
+<div class="row">
+<div><label>Durasi min (dtk)</label><input type="number" id="min" value="20" min="10" max="90"></div>
+<div><label>Durasi max (dtk)</label><input type="number" id="max" value="55" min="15" max="120"></div>
+</div>
+<button type="submit" id="go">Cari momen viral</button>
+</form>
+<div id="status" class="muted" style="margin-top:12px"></div>
+<div id="out"></div>
+<p><a class="btn" href="/">Mode potong video</a></p>
+<script>
+function el(tag,props,kids){const e=document.createElement(tag);Object.assign(e,props||{});(kids||[]).forEach(k=>e.append(k));return e}
+async function copy(t,btn){try{await navigator.clipboard.writeText(t);const o=btn.textContent;btn.textContent='Tersalin';setTimeout(()=>btn.textContent=o,1200)}catch(e){prompt('Salin manual:',t)}}
+document.getElementById('f').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const st=document.getElementById('status'),out=document.getElementById('out'),go=document.getElementById('go');
+  out.textContent='';st.textContent='Memproses... bisa sampai satu menit.';go.disabled=true;
+  try{
+    const r=await fetch('/api/moments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      url:document.getElementById('url').value.trim(),paste:document.getElementById('paste').value,
+      n:+document.getElementById('n').value,lang:document.getElementById('lang').value,
+      min_len:+document.getElementById('min').value,max_len:+document.getElementById('max').value})});
+    const d=await r.json();
+    if(!r.ok){st.textContent='';out.append(el('div',{className:'card err',textContent:d.error||'Gagal'}));return}
+    st.textContent='Metode: '+d.engine+(d.notes.length?' | '+d.notes.join(' '):'');
+    d.moments.forEach(m=>{
+      const caption=m.caption+(m.hashtags.length?'\\n'+m.hashtags.join(' '):'');
+      const kids=[
+        el('div',{},[el('span',{className:'rank',textContent:'#'+m.rank}),el('strong',{textContent:m.start+' - '+m.end+'  ('+m.duration+' dtk)'})]),
+        el('div',{textContent:m.title}),
+        el('div',{className:'cap',textContent:caption}),
+        el('div',{className:'muted',textContent:m.reason})];
+      const cb=el('button',{className:'small',type:'button',textContent:'Salin caption'});cb.onclick=()=>copy(caption,cb);
+      const row=el('div',{},[cb]);
+      if(m.link)row.append(el('a',{className:'btn',href:m.link,target:'_blank',rel:'noopener',textContent:'Buka di menit ini'}));
+      kids.push(row);
+      out.append(el('div',{className:'card'},kids));
+    });
+  }catch(e){st.textContent='';out.append(el('div',{className:'card err',textContent:'Gagal terhubung ke server.'}))}
+  finally{go.disabled=false}
+});
+</script></body></html>""" % STYLE
+
+
+async def moments_page(request):
+    return HTMLResponse(MOMENTS_PAGE)
+
+
+async def moments_api(request):
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "Permintaan tidak valid."}, status_code=400)
+    url = str(body.get("url") or "").strip()
+    paste = str(body.get("paste") or "")
+    if not url and not paste.strip():
+        return JSONResponse({"error": "Isi link YouTube atau tempel transkrip."}, status_code=400)
+    if url and not re.match(r"^https?://", url):
+        return JSONResponse({"error": "Link harus diawali http:// atau https://"}, status_code=400)
+    n = to_int(body.get("n"), 10, 3, 15)
+    min_len = to_int(body.get("min_len"), 20, 10, 90)
+    max_len = max(to_int(body.get("max_len"), 55, 15, 120), min_len + 5)
+    lang = str(body.get("lang") or "id")
+    langs = [lang, "en"] if lang != "en" else ["en"]
+
+    def work():
+        segs = moments.parse_pasted(paste) if paste.strip() else moments.fetch_youtube_transcript(url, langs)
+        if not segs:
+            raise ValueError("Transkrip tidak terbaca. Cek formatnya (SRT/VTT atau baris 'mm:ss teks').")
+        return moments.find_top(segs, n, min_len, max_len, url or None)
+
+    try:
+        result = await run_in_threadpool(work)
+    except (ValueError, RuntimeError) as e:
+        return JSONResponse({"error": str(e)}, status_code=422)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"error": f"Terjadi kesalahan: {type(e).__name__}"}, status_code=500)
+    return JSONResponse(result)
+
+
 routes = [
     Route("/", index),
+    Route("/moments", moments_page),
+    Route("/api/moments", moments_api, methods=["POST"]),
     Route("/jobs", create_job, methods=["POST"]),
     Route("/jobs/{jid}", job_page),
     Route("/api/jobs/{jid}", job_status),
