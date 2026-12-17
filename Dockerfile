@@ -13,7 +13,7 @@ ARG WHISPER_MODEL=base
 ENV WHISPER_MODEL=${WHISPER_MODEL}
 RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}', compute_type='int8')"
 
-COPY clipper.py app.py ./
+COPY clipper.py moments.py app.py ./
 
 ENV DATA_DIR=/tmp/jobs
 EXPOSE 8000
