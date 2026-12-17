@@ -2,3 +2,4 @@
 starlette
 uvicorn
 python-multipart
+youtube-transcript-api

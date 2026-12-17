@@ -50,6 +50,16 @@ Upload video atau tempel link, atur jumlah klip, klik **Mulai proses**. Halaman 
 
 Env lain: `MAX_UPLOAD_MB` (default 1500), `JOB_TTL_HOURS` (default 6).
 
+### Mode Top 10 momen viral (tanpa download video)
+
+Buka `/moments` (ada tombolnya di halaman utama). Tempel link YouTube, hasilnya 10 momen dengan menit:detik, saran caption, hashtag, dan tombol "Buka di menit ini". Potong sendiri di CapCut atau app lain.
+
+- Yang diambil cuma transkrip/subtitle video, bukan videonya. Video tanpa subtitle, atau yang transkripnya diblokir YouTube dari server, bakal gagal. Solusinya: tempel transkrip manual di kolom yang tersedia (format SRT/VTT atau baris `mm:ss teks`).
+- Tanpa API key AI, momen dipilih pakai penilaian sederhana dan caption-nya template. Hasil terbaik kalau ada AI:
+  - `GEMINI_API_KEY` (dari Google AI Studio, ada paket gratis dengan batas; cek batas terbarunya), atau
+  - `ANTHROPIC_API_KEY` (berbayar).
+  - Opsional: `GEMINI_MODEL` kalau nama model default sudah tidak tersedia.
+
 ### Coba di laptop dulu
 
 ```
